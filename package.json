@@ -1,0 +1,69 @@
+{
+  "name": "@ouyangqiusheng/dsh-market-board",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "上架看板：只读汇总各个插件仓库的版本、engines 兼容性、审计结果、PR 检查与合并状态，任意机器打开同一面板看到同一份数据。不写入、不需要额外账号。",
+  "license": "MIT",
+  "author": {
+    "name": "ouyangqiusheng"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "assets/",
+    "screenshots.json",
+    "icon.svg",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "test"
+  ],
+  "scripts": {
+    "test": "node --test"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-workspace"
+      ]
+    }
+  },
+  "engines": {
+    "dsh": ">=0.2.2-rc.5 <0.3.0-0 || >=0.3.0-0 <0.4.0-0",
+    "node": ">=22"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "market",
+    "board",
+    "dashboard",
+    "release"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Qthinoyy/dsh-market-board.git"
+  },
+  "homepage": "https://github.com/Qthinoyy/dsh-market-board#readme",
+  "bugs": {
+    "url": "https://github.com/Qthinoyy/dsh-market-board/issues"
+  }
+}

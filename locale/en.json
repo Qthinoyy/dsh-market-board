@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Market board",
+    "description": "Read-only status board for plugin listings: latest npm version and engines compatibility, the most recent audit result, the PR's check and Submission gate conclusions, and the current listing stage (no PR yet / CI running / green awaiting merge / merged). Data comes from the npm registry, the GitHub API and local audit history, so every machine shows the same live state; nothing is written to any repository and no extra account is needed.",
+    "detail": "docs/DETAIL.md"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "上架看板",
+    "description": "只读汇总各个插件仓库的上架状态：npm 最新版本与 engines 兼容性、最近一次审计通过项、PR 的 check 与 Submission gate 结论、当前所处的上架阶段（未提 PR / CI 进行中 / 双绿等合并 / 已合并）。数据来自 npm registry、GitHub API 与本机审计历史，任何机器打开看到的是同一份实时状态；不写入任何仓库，也不需要额外账号。",
+    "detail": "docs/DETAIL.md"
+  }
+}
