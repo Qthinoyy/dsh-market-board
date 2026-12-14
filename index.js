@@ -9,6 +9,7 @@
  */
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
+import * as tls from 'node:tls'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -16,9 +17,30 @@ import { fileURLToPath } from 'node:url'
 export const name = 'market-board'
 export const inject = ['connection', 'tools']
 
-const VERSION = '0.1.1'
+const VERSION = '0.1.2'
 const ROUTE = 'market-board'
 const ROUTES = { data: `/api/${ROUTE}.data` }
+/**
+ * 把操作系统证书库并入默认 CA（Node 22.15+/24 提供）。
+ *
+ * 企业代理 / 中间证书环境下，Node 自带 CA 链校验会失败
+ * （UNABLE_TO_VERIFY_LEAF_SIGNATURE），旧做法是每次失败都回退到
+ * `node --use-system-ca` 子进程 —— 每次约 1.5s，一行 4~5 个请求就是 20 多秒。
+ * 进程内装好系统 CA 后，普通 fetch 直接能过，子进程只作为最后兜底。
+ */
+try {
+  if (typeof tls.getCACertificates === 'function' && typeof tls.setDefaultCACertificates === 'function') {
+    const system = tls.getCACertificates('system')
+    const builtin = tls.getCACertificates('default')
+    if (Array.isArray(system) && system.length) {
+      const merged = [...(Array.isArray(builtin) ? builtin : []), ...system]
+      tls.setDefaultCACertificates(merged)
+    }
+  }
+} catch {
+  /* 老版本 Node 没有这个 API：保持原来的子进程回退路径 */
+}
+
 const CACHE_MS = 60_000
 const HTTP_HELPER = fileURLToPath(new URL('./lib/http.mjs', import.meta.url))
 
