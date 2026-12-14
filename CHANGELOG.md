@@ -1,5 +1,14 @@
 # 变更记录
 
+## 0.1.4 — 2026-12-14
+
+新增两列：**下载 7d** 与 **Stars**。
+
+- `下载 7d` 走 npm 官方 `api.npmjs.org/downloads/point/last-week/<pkg>`（免费、不占 GitHub 配额）；
+  该包还没被统计时返回 404，按 0 处理而不是报错。
+- `Stars` 取 GitHub 仓库的 `stargazers_count`（原本已经在拉仓库信息，只是没展示）。
+- 采集耗时基本不变（多一个小请求，仍约 2.8 秒）。
+
 ## 0.1.3 — 2026-12-14
 
 元数据修正：`author` 补上 GitHub 主页（原来只有名字），`maintainers` 同步。npm 页面与审计都能看出维护者是谁。

@@ -39,6 +39,8 @@ window.__ModuleLoader__.load({
       'panel.footer': '数据来自 npm registry、GitHub API 与本机审计历史；只读，不写入任何仓库。',
       'col.plugin': '插件',
       'col.version': '版本',
+      'col.downloads': '下载 7d',
+      'col.stars': 'Stars',
       'col.engines': 'engines.dsh',
       'col.audit': '审计',
       'col.market': '市场',
@@ -75,6 +77,8 @@ window.__ModuleLoader__.load({
       'panel.footer': 'Data comes from the npm registry, the GitHub API and local audit history. Read-only; nothing is written.',
       'col.plugin': 'Plugin',
       'col.version': 'Version',
+      'col.downloads': 'Downloads 7d',
+      'col.stars': 'Stars',
       'col.engines': 'engines.dsh',
       'col.audit': 'Audit',
       'col.market': 'Market',
@@ -296,6 +300,8 @@ window.__ModuleLoader__.load({
                     null,
                     h('th', { style: styles.th }, t('col.plugin')),
                     h('th', { style: styles.th }, t('col.version')),
+                    h('th', { style: styles.th }, t('col.downloads')),
+                    h('th', { style: styles.th }, t('col.stars')),
                     h('th', { style: styles.th }, t('col.engines')),
                     h('th', { style: styles.th }, t('col.audit')),
                     h('th', { style: styles.th }, t('col.market')),
@@ -321,6 +327,20 @@ window.__ModuleLoader__.load({
                         { style: styles.td },
                         h('div', null, (row.npm && row.npm.latest) || '—'),
                         h('div', { style: styles.mono }, row.npm && row.npm.publishedAt ? formatTime(row.npm.publishedAt) : ''),
+                      ),
+                      h(
+                        'td',
+                        { style: styles.td },
+                        row.npm && row.npm.downloads && row.npm.downloads.ok
+                          ? h('span', { style: { fontWeight: 600 } }, String(row.npm.downloads.week))
+                          : h('span', { style: styles.mono }, '—'),
+                      ),
+                      h(
+                        'td',
+                        { style: styles.td },
+                        row.repoInfo && row.repoInfo.ok
+                          ? h('span', null, '★ ' + String(row.repoInfo.stars))
+                          : h('span', { style: styles.mono }, '—'),
                       ),
                       h('td', { style: { ...styles.td, ...styles.mono, maxWidth: '220px' } }, (row.npm && row.npm.engines) || '—'),
                       h(

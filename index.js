@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url'
 export const name = 'market-board'
 export const inject = ['connection', 'tools']
 
-const VERSION = '0.1.2'
+const VERSION = '0.1.4'
 const ROUTE = 'market-board'
 const ROUTES = { data: `/api/${ROUTE}.data` }
 /**
@@ -223,10 +223,29 @@ async function fetchMarket(repo, upstream) {
   }
 }
 
-/** npm 侧：最新版本与 engines.dsh。 */
+/** npm 下载量（last-week）。404 说明这个包还没被统计到，按 0 处理。 */
+async function fetchDownloads(packageName) {
+  if (!packageName) return null
+  const res = await httpJson(`https://api.npmjs.org/downloads/point/last-week/${encodeURIComponent(packageName)}`)
+  if (!res.ok || !res.json) {
+    if (res.status === 404) return { ok: true, week: 0, start: '', end: '' }
+    return { ok: false, status: res.status, error: res.error || 'unavailable' }
+  }
+  return {
+    ok: true,
+    week: num(res.json.downloads),
+    start: res.json.start || '',
+    end: res.json.end || '',
+  }
+}
+
+/** npm 侧：最新版本与 engines.dsh（顺带拿 7 天下载量）。 */
 async function fetchNpm(packageName) {
   if (!packageName) return null
-  const res = await httpJson(`https://registry.npmjs.org/${encodeURIComponent(packageName)}`)
+  const [res, downloads] = await Promise.all([
+    httpJson(`https://registry.npmjs.org/${encodeURIComponent(packageName)}`),
+    fetchDownloads(packageName),
+  ])
   if (!res.ok || !res.json) return { ok: false, status: res.status, error: res.error || 'unavailable' }
   const latest = res.json['dist-tags'] && res.json['dist-tags'].latest
   const version = latest ? res.json.versions && res.json.versions[latest] : null
@@ -236,6 +255,7 @@ async function fetchNpm(packageName) {
     engines: (version && version.engines && version.engines.dsh) || '',
     publishedAt: (res.json.time && latest && res.json.time[latest]) || '',
     versions: Object.keys(res.json.versions || {}).length,
+    downloads,
   }
 }
 
@@ -250,6 +270,8 @@ async function fetchRepo(repo, token) {
     pushedAt: res.json.pushed_at || '',
     topics: Array.isArray(res.json.topics) ? res.json.topics : [],
     description: res.json.description || '',
+    stars: num(res.json.stargazers_count),
+    forks: num(res.json.forks_count),
   }
 }
 
@@ -379,10 +401,12 @@ async function collect(config = {}) {
 
 function formatText(snapshot) {
   const lines = ['上架看板', `生成：${snapshot.generatedAt}（${snapshot.durationMs} ms）`, '']
-  const head = ['插件', '版本', 'engines', '审计', '市场', 'PR', '阶段']
+  const head = ['插件', '版本', '下载7d', 'Stars', 'engines', '审计', '市场', 'PR', '阶段']
   const rows = snapshot.rows.map((row) => [
     row.key,
     (row.npm && row.npm.latest) || '—',
+    row.npm && row.npm.downloads && row.npm.downloads.ok ? String(row.npm.downloads.week) : '—',
+    row.repoInfo && row.repoInfo.ok ? String(row.repoInfo.stars) : '—',
     row.npm && row.npm.engines ? (row.npm.engines.length > 26 ? `${row.npm.engines.slice(0, 24)}…` : row.npm.engines) : '—',
     row.audit ? `${row.audit.passed}/${row.audit.total}${row.audit.verdict ? ' ✅' : ' ❌'}` : '—',
     row.market && row.market.ok ? (row.market.entry ? `✓ ${row.market.category || '已收录'}` : '未收录') : '—',
