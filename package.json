@@ -1,11 +1,12 @@
 {
   "name": "@ouyangqiusheng/dsh-market-board",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "type": "module",
   "description": "上架看板：只读汇总各个插件仓库的版本、engines 兼容性、审计结果、PR 检查与合并状态，任意机器打开同一面板看到同一份数据。不写入、不需要额外账号。",
   "license": "MIT",
   "author": {
-    "name": "ouyangqiusheng"
+    "name": "ouyangqiusheng",
+    "url": "https://github.com/Qthinoyy"
   },
   "exports": {
     ".": "./index.js",
@@ -66,5 +67,11 @@
   "homepage": "https://github.com/Qthinoyy/dsh-market-board#readme",
   "bugs": {
     "url": "https://github.com/Qthinoyy/dsh-market-board/issues"
-  }
+  },
+  "maintainers": [
+    {
+      "name": "ouyangqiusheng",
+      "url": "https://github.com/Qthinoyy"
+    }
+  ]
 }
