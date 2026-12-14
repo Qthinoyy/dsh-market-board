@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url'
 export const name = 'market-board'
 export const inject = ['connection', 'tools']
 
-const VERSION = '0.1.0'
+const VERSION = '0.1.1'
 const ROUTE = 'market-board'
 const ROUTES = { data: `/api/${ROUTE}.data` }
 const CACHE_MS = 60_000
@@ -157,6 +157,50 @@ function ghHeaders(token) {
   return headers
 }
 
+/**
+ * 市场侧：条目是否已收录进上游仓库、详情页是否已上线。
+ *
+ * 不下载 plugins.json（22 MB，一小时一次刷新不现实），改问两个小请求：
+ *  1. raw 上的条目文件 —— 存在即代表「已并入上游 main」，这是权威来源；
+ *  2. 站点详情页 —— 存在即代表「已发布到官网」。
+ * 两者都小（几 KB / HTML 头部），可放进 60 秒缓存里。
+ */
+async function fetchMarket(repo, upstream) {
+  if (!repo) return null
+  const [owner, name] = String(repo).split('/')
+  if (!owner || !name) return null
+  const bareRepo = `${owner}/${name}`
+  const entryUrl = `https://raw.githubusercontent.com/${upstream}/main/data/plugins/${owner}__${name}.yml`
+  const pageUrl = `https://awesome-dsh-plugin.com/p/${bareRepo}/`
+
+  const [entryRes, pageRes] = await Promise.all([
+    httpJson(entryUrl),
+    httpJson(pageUrl),
+  ])
+
+  const entryOk = entryRes.ok && typeof entryRes.text === 'string' && entryRes.text.length > 0
+  let category = ''
+  let declaredTarball = ''
+  if (entryOk) {
+    const cat = entryRes.text.match(/^category:\s*(.+)$/m)
+    if (cat) category = cat[1].trim().replace(/^["']|["']$/g, '')
+    const tar = entryRes.text.match(/^tarball:\s*(.+)$/m)
+    if (tar) declaredTarball = tar[1].trim().replace(/^["']|["']$/g, '')
+  }
+
+  return {
+    ok: true,
+    entry: entryOk,
+    entryUrl,
+    page: pageUrl,
+    pageOk: pageRes.ok && pageRes.status === 200,
+    category,
+    tarball: declaredTarball,
+    // 一句人话结论，客户端不必再推
+    label: entryOk && pageRes.ok ? '已收录' : entryOk ? '已并入·站点未上线' : '未收录',
+  }
+}
+
 /** npm 侧：最新版本与 engines.dsh。 */
 async function fetchNpm(packageName) {
   if (!packageName) return null
@@ -267,10 +311,11 @@ async function collect(config = {}) {
 
   const rows = await Promise.all(
     tracked.map(async (item) => {
-      const [npm, repo, pull] = await Promise.all([
+      const [npm, repo, pull, market] = await Promise.all([
         fetchNpm(item.name),
         fetchRepo(item.repo, token),
         fetchPull(upstream, item.pr, token),
+        fetchMarket(item.repo, upstream),
       ])
       const audit = [...history.records].reverse().find((record) => record.key === item.name || record.name === item.name) || null
       const entry = {
@@ -281,6 +326,7 @@ async function collect(config = {}) {
         npm,
         repoInfo: repo,
         pull,
+        market,
         audit: audit
           ? {
               at: audit.at,
@@ -311,12 +357,13 @@ async function collect(config = {}) {
 
 function formatText(snapshot) {
   const lines = ['上架看板', `生成：${snapshot.generatedAt}（${snapshot.durationMs} ms）`, '']
-  const head = ['插件', '版本', 'engines', '审计', 'PR', '阶段']
+  const head = ['插件', '版本', 'engines', '审计', '市场', 'PR', '阶段']
   const rows = snapshot.rows.map((row) => [
     row.key,
     (row.npm && row.npm.latest) || '—',
     row.npm && row.npm.engines ? (row.npm.engines.length > 26 ? `${row.npm.engines.slice(0, 24)}…` : row.npm.engines) : '—',
     row.audit ? `${row.audit.passed}/${row.audit.total}${row.audit.verdict ? ' ✅' : ' ❌'}` : '—',
+    row.market && row.market.ok ? (row.market.entry ? `✓ ${row.market.category || '已收录'}` : '未收录') : '—',
     row.pr ? `#${row.pr}` : '—',
     row.stage ? row.stage.label : '—',
   ])
@@ -367,7 +414,7 @@ export function apply(ctx, config = {}) {
     ctx.tools.register({
       name: 'market_board',
       description:
-        '上架看板（只读）：汇总各插件仓库的 npm 版本与 engines、最近一次审计结果、PR 的 check 与 Submission gate 结论、当前上架阶段。数据来自 npm registry、GitHub API 和本机审计历史，不写任何仓库。',
+        '上架看板（只读）：汇总各插件仓库的 npm 版本与 engines、最近一次审计结果、是否已被市场收录（上游条目 + 官网详情页）、PR 的 check 与 Submission gate 结论、当前上架阶段。数据来自 npm registry、GitHub API、上游条目文件与官网，以及本机审计历史，不写任何仓库。',
       parameters: {
         type: 'object',
         properties: {

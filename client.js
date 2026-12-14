@@ -41,6 +41,9 @@ window.__ModuleLoader__.load({
       'col.version': '版本',
       'col.engines': 'engines.dsh',
       'col.audit': '审计',
+      'col.market': '市场',
+      'market.listed': '已收录',
+      'market.missing': '未收录',
       'col.pr': 'PR',
       'col.stage': '阶段',
       'audit.none': '未审计',
@@ -74,6 +77,9 @@ window.__ModuleLoader__.load({
       'col.version': 'Version',
       'col.engines': 'engines.dsh',
       'col.audit': 'Audit',
+      'col.market': 'Market',
+      'market.listed': 'listed',
+      'market.missing': 'not listed',
       'col.pr': 'PR',
       'col.stage': 'Stage',
       'audit.none': 'not audited',
@@ -292,6 +298,7 @@ window.__ModuleLoader__.load({
                     h('th', { style: styles.th }, t('col.version')),
                     h('th', { style: styles.th }, t('col.engines')),
                     h('th', { style: styles.th }, t('col.audit')),
+                    h('th', { style: styles.th }, t('col.market')),
                     h('th', { style: styles.th }, t('col.pr')),
                     h('th', { style: styles.th }, t('col.stage')),
                   ),
@@ -328,6 +335,31 @@ window.__ModuleLoader__.load({
                                 : t('audit.fail', { passed: row.audit.passed, total: row.audit.total, blockers: row.audit.blockers }),
                             )
                           : h('span', { style: styles.mono }, t('audit.none')),
+                      ),
+                      h(
+                        'td',
+                        { style: styles.td },
+                        row.market && row.market.ok
+                          ? h(
+                              'div',
+                              null,
+                              h(
+                                'a',
+                                {
+                                  href: row.market.page,
+                                  target: '_blank',
+                                  rel: 'noreferrer',
+                                  style: {
+                                    color: row.market.entry ? badgeColor('ok') : 'var(--dsw-alias-label-secondary, #9aa4b2)',
+                                    textDecoration: 'none',
+                                    fontWeight: 600,
+                                  },
+                                },
+                                row.market.entry ? '✓ ' + t('market.listed') : t('market.missing'),
+                              ),
+                              h('div', { style: styles.mono }, row.market.category ? row.market.category : ''),
+                            )
+                          : h('span', { style: styles.mono }, '—'),
                       ),
                       h(
                         'td',

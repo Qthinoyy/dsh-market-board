@@ -69,3 +69,17 @@
 
 - 完整说明（数据流、阶段判定、配置表、限制）：[docs/DETAIL.md](docs/DETAIL.md)
 - 版本记录：[CHANGELOG.md](CHANGELOG.md)
+
+## 看板显示什么
+
+| 列 | 含义 |
+| --- | --- |
+| 插件 / 版本 | 本地追踪项与 npm 上的 latest |
+| engines.dsh | 该版本声明的 DSH 版本范围（市场兼容过滤就看它） |
+| 审计 | 最近一次 `plugin_audit` 结果（读 `~/.dsh/plugin-audit/history.jsonl`） |
+| **市场** | 条目是否已并入上游 `data/plugins/`、官网详情页是否 200、条目 category |
+| PR | 提给 `awesome-dsh-plugin` 的 PR 及其检查结论 |
+| 阶段 | 由 PR/检查推出的上架阶段（未提 PR / CI 进行中 / CI 失败 / 双绿·等合并 / 已合并） |
+
+> 「市场」列问的是上游条目文件与官网页面，**不是**你本地市场里能否搜到。
+> 中国区市场读的是 npm 包 `dsh-plugin-catalog`，它每晚由上游构建发布，可能滞后一天。
