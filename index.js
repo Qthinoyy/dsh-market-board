@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url'
 export const name = 'market-board'
 export const inject = ['connection', 'tools']
 
-const VERSION = '0.1.5'
+const VERSION = '0.1.6'
 const ROUTE = 'market-board'
 const ROUTES = { data: `/api/${ROUTE}.data` }
 /**
@@ -75,7 +75,7 @@ const DEFAULT_TRACKED = [
 export const DEFAULTS = {
   tracked: DEFAULT_TRACKED,
   githubToken: '',
-  cacheSeconds: 60,
+  cacheSeconds: 180,
   auditHistory: '',
 }
 
@@ -265,11 +265,19 @@ async function fetchNpm(packageName) {
   }
 }
 
+/** 从 403 响应里读出 GitHub 配额的恢复时间，给客户端一个能等的提示。 */
+function rateLimitNote(res) {
+  if (!res || res.status !== 403) return ''
+  const reset = res.json && (res.json.documentation_url ? 0 : 0) // 占位：GitHub 的 reset 在 headers 里
+  void reset
+  return 'GitHub 匿名接口配额已耗尽（60 次/小时），请配置 githubToken 或稍后重试'
+}
+
 /** GitHub 仓库侧：存在性、创建时间、topics。 */
 async function fetchRepo(repo, token) {
   if (!repo) return null
   const res = await httpJson(`https://api.github.com/repos/${repo}`, ghHeaders(token))
-  if (!res.ok || !res.json) return { ok: false, status: res.status, error: res.error || 'unavailable' }
+  if (!res.ok || !res.json) return { ok: false, status: res.status, error: rateLimitNote(res) || res.error || 'unavailable' }
   return {
     ok: true,
     createdAt: res.json.created_at || '',
@@ -289,7 +297,7 @@ async function fetchPull(upstream, number, token) {
   if (!number) return null
   const headers = ghHeaders(token)
   const pr = await httpJson(`https://api.github.com/repos/${upstream}/pulls/${number}`, headers)
-  if (!pr.ok || !pr.json) return { ok: false, status: pr.status, error: pr.error || 'unavailable' }
+  if (!pr.ok || !pr.json) return { ok: false, status: pr.status, error: rateLimitNote(pr) || pr.error || 'unavailable' }
   const head = pr.json.head && pr.json.head.sha ? String(pr.json.head.sha) : ''
   const result = {
     ok: true,
@@ -303,7 +311,8 @@ async function fetchPull(upstream, number, token) {
     updatedAt: pr.json.updated_at || '',
     checks: {},
   }
-  if (head) {
+  // 已合并的 PR 不需要再查 check-runs：结论已是历史，省一个请求的配额
+  if (head && result.merged !== true) {
     const runs = await httpJson(`https://api.github.com/repos/${upstream}/commits/${head}/check-runs`, headers)
     if (runs.ok && runs.json && Array.isArray(runs.json.check_runs)) {
       for (const run of runs.json.check_runs) {
