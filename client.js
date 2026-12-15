@@ -30,6 +30,7 @@ window.__ModuleLoader__.load({
       'panel.title': '上架看板',
       'panel.subtitle': '只读 · 版本 / 审计 / PR 状态',
       'panel.loading': '正在拉取状态…',
+      'panel.timeout': '请求超时（采集可能卡在网络请求上），稍后再试',
       'panel.failed': '状态拉取失败',
       'panel.empty': '还没有追踪任何插件',
       'panel.refresh': '刷新',
@@ -68,6 +69,7 @@ window.__ModuleLoader__.load({
       'panel.title': 'Market board',
       'panel.subtitle': 'Read-only · version / audit / PR status',
       'panel.loading': 'Loading status…',
+      'panel.timeout': 'Request timed out (collection is probably stuck on a network call); try again shortly.',
       'panel.failed': 'Failed to load status',
       'panel.empty': 'No plugins tracked',
       'panel.refresh': 'Refresh',
@@ -223,17 +225,28 @@ window.__ModuleLoader__.load({
           setState((prev) => ({ ...prev, status: prev.data ? 'refreshing' : 'loading', error: '' }))
           const transport = window.__DSH_TRANSPORT__
           const doFetch = transport && typeof transport.fetch === 'function' ? (route, init) => transport.fetch(route, init) : (route, init) => window.fetch(route, init)
-          const response = await doFetch(force ? `${CACHE_BUST}?refresh=1` : CACHE_BUST, {
-            method: 'GET',
-            headers: { accept: 'application/json' },
-            credentials: 'same-origin',
-          })
+          const controller = typeof AbortController === 'function' ? new AbortController() : null
+          const guard = controller ? setTimeout(() => controller.abort(), 45_000) : null
+          let response
+          try {
+            response = await doFetch(force ? `${CACHE_BUST}?refresh=1` : CACHE_BUST, {
+              method: 'GET',
+              headers: { accept: 'application/json' },
+              credentials: 'same-origin',
+              ...(controller ? { signal: controller.signal } : {}),
+            })
+          } finally {
+            if (guard) clearTimeout(guard)
+          }
           if (!response.ok) throw new Error(`HTTP ${response.status}`)
           const data = await response.json()
           syncLocale()
           setState({ status: 'ready', data, error: '' })
         } catch (error) {
-          setState((prev) => ({ ...prev, status: 'failed', error: String((error && error.message) || error) }))
+          const message = error && error.name === 'AbortError'
+            ? t('panel.timeout')
+            : String((error && error.message) || error)
+          setState((prev) => ({ ...prev, status: 'failed', error: message }))
         }
       }, [])
 

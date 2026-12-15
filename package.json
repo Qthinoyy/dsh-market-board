@@ -1,6 +1,6 @@
 {
   "name": "@ouyangqiusheng/dsh-market-board",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "type": "module",
   "description": "上架看板：只读汇总各个插件仓库的版本、engines 兼容性、审计结果、PR 检查与合并状态，任意机器打开同一面板看到同一份数据。不写入、不需要额外账号。",
   "license": "MIT",

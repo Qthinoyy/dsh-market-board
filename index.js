@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url'
 export const name = 'market-board'
 export const inject = ['connection', 'tools']
 
-const VERSION = '0.1.4'
+const VERSION = '0.1.5'
 const ROUTE = 'market-board'
 const ROUTES = { data: `/api/${ROUTE}.data` }
 /**
@@ -133,8 +133,14 @@ function readAuditHistory(config = {}) {
  * 发一次 GET，返回 { ok, status, json }。
  * Node 证书校验失败时回退到 `node --use-system-ca` 子进程。
  */
+const REQUEST_TIMEOUT_MS = 20_000
+
 async function httpJson(url, headers = {}) {
   const init = { method: 'GET', headers: { 'User-Agent': 'dsh-market-board', ...headers } }
+  // 部分网络下单个请求会一直挂着：没有超时的话整块看板会永远「刷新中」。
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    init.signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+  }
   try {
     const res = await fetch(url, init)
     const text = await res.text()
@@ -430,14 +436,17 @@ export function apply(ctx, config = {}) {
 
   const snapshot = async (force = false) => {
     const ttl = Math.max(10, Math.min(600, num(cfg.cacheSeconds) || 60)) * 1000
-    if (!force && cache && Date.now() - cache.at < ttl) return cache.value
+    if (!force && cache && Date.now() - cache.at < (cache.ttl || ttl)) return cache.value
     try {
       const value = await collect(cfg)
       cache = { at: Date.now(), value }
       return value
     } catch (error) {
       log(`采集失败：${String((error && error.message) || error)}`)
-      return { ok: false, error: String((error && error.message) || error), rows: [], generatedAt: new Date().toISOString() }
+      const failed = { ok: false, error: String((error && error.message) || error), rows: [], generatedAt: new Date().toISOString() }
+      // 失败也缓存 10 秒：连续点刷新不该每次都把整轮采集重跑一遍
+      cache = { at: Date.now(), value: failed, ttl: 10_000 }
+      return failed
     }
   }
 
