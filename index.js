@@ -7,6 +7,7 @@
  * 不写任何东西、不需要额外账号：公开仓库用匿名 GitHub API（可选 token 提额度），
  * npm 走公共 registry，审计历史读 `%DSH_HOME%/plugin-audit/history.jsonl`。
  */
+import z from '@deepseek-ai/schemastery'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import * as tls from 'node:tls'
@@ -17,7 +18,7 @@ import { fileURLToPath } from 'node:url'
 export const name = 'market-board'
 export const inject = ['connection', 'tools']
 
-const VERSION = '0.1.7'
+const VERSION = '0.2.0'
 const ROUTE = 'market-board'
 const ROUTES = { data: `/api/${ROUTE}.data` }
 /**
@@ -79,6 +80,15 @@ export const DEFAULTS = {
   auditHistory: '',
 }
 
+/** 只有标记 editable 的字段会出现在 DSH「设置 → 插件」界面里 */
+const editable = (schema) => schema.extra('volatile', true)
+
+/** 可配置项：token 留空即匿名降级（60 次/小时），缓存秒数留空按 180 秒。 */
+export const Config = z.object({
+  githubToken: editable(z.string().loose()),
+  cacheSeconds: editable(z.number().loose()),
+}).loose()
+
 const jsonResponse = (status, payload) =>
   new Response(JSON.stringify(payload), {
     status,
@@ -95,6 +105,8 @@ const log = (message) => {
 }
 
 const num = (value) => (Number.isFinite(Number(value)) ? Number(value) : 0)
+/** editable 字段在新宿主里可能以「活引用」回传（带 get()），取值前先拆包。 */
+const valueOf = (field) => (typeof field?.get === 'function' ? field.get() : field)
 
 function dshHome() {
   const home = process.env.DSH_HOME && String(process.env.DSH_HOME).trim()
@@ -366,8 +378,9 @@ async function collect(config = {}) {
   // 依次取：插件配置 → 环境变量。建议配一个「只读、无 scope」的专用 token，
   // 它只用于把匿名 60 次/小时的配额提到 5000，不具备任何写权限。
   const token = String(
-    config.githubToken || process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '',
+    valueOf(config.githubToken) || process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '',
   ).trim()
+  const hasToken = token.length > 0
   const upstream = 'awesome-dsh-plugin/awesome-dsh-plugin'
   const tracked = Array.isArray(config.tracked) && config.tracked.length ? config.tracked : DEFAULT_TRACKED
   const history = readAuditHistory(config)
@@ -413,6 +426,8 @@ async function collect(config = {}) {
     generatedAt: new Date(startedAt).toISOString(),
     durationMs: Date.now() - startedAt,
     upstream,
+    degraded: !hasToken, // 没配 token 就是降级模式
+    credential: { configured: hasToken }, // 客户端据此显示提示条
     auditHistory: { file: history.file, records: history.records.length, error: history.error || '' },
     rows,
   }
@@ -448,7 +463,12 @@ export function apply(ctx, config = {}) {
   let cache = null
 
   const snapshot = async (force = false) => {
-    const ttl = Math.max(10, Math.min(600, num(cfg.cacheSeconds) || 60)) * 1000
+    // 匿名 GitHub 配额只有 60 次/小时，一轮采集要 6~10 次请求：
+    // 没配 token 时把缓存至少拉到 30 分钟，否则几分钟就把配额耗光。
+    const hasTokenNow =
+      String(valueOf(cfg.githubToken) || process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '').trim().length > 0
+    const baseTtl = Math.max(10, Math.min(600, num(valueOf(cfg.cacheSeconds)) || 60)) * 1000
+    const ttl = hasTokenNow ? baseTtl : Math.max(baseTtl, 30 * 60_000)
     if (!force && cache && Date.now() - cache.at < (cache.ttl || ttl)) return cache.value
     try {
       const value = await collect(cfg)

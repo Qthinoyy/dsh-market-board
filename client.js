@@ -37,6 +37,8 @@ window.__ModuleLoader__.load({
       'panel.refreshing': '刷新中…',
       'panel.updated': '更新于 {time}',
       'panel.auto': '每 60 秒自动刷新',
+      'panel.degraded': '未配置 GitHub token：匿名接口只有 60 次/小时，Stars 与 PR 可能显示不全。',
+      'panel.degradedHow': '在「设置 → 插件 → 上架看板」里粘贴一个只读 token（Public repositories 只读、不需要任何权限）即可恢复完整数据。',
       'panel.footer': '数据来自 npm registry、GitHub API 与本机审计历史；只读，不写入任何仓库。',
       'col.plugin': '插件',
       'col.version': '版本',
@@ -76,6 +78,8 @@ window.__ModuleLoader__.load({
       'panel.refreshing': 'Refreshing…',
       'panel.updated': 'Updated {time}',
       'panel.auto': 'Auto refresh every 60s',
+      'panel.degraded': 'No GitHub token configured: the anonymous API allows 60 requests/hour, so Stars and PR status may be incomplete.',
+      'panel.degradedHow': 'Paste a read-only token in Settings → Plugins → Market Board (public repositories, no permissions needed) to restore full data.',
       'panel.footer': 'Data comes from the npm registry, the GitHub API and local audit history. Read-only; nothing is written.',
       'col.plugin': 'Plugin',
       'col.version': 'Version',
@@ -207,6 +211,21 @@ window.__ModuleLoader__.load({
       mono: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: '11px', color: 'var(--dsw-alias-text-secondary, #93a4c4)' },
       badge: { display: 'inline-block', padding: '1px 8px', borderRadius: '999px', fontSize: '11px', border: '1px solid currentColor' },
       footer: { color: 'var(--dsw-alias-text-secondary, #93a4c4)', fontSize: '11px', lineHeight: 1.5 },
+      degraded: {
+        padding: '8px 10px',
+        marginBottom: 8,
+        borderRadius: 8,
+        border: '1px solid var(--dsw-alias-state-warn-primary, #d9a129)',
+        background: 'color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d9a129) 12%, transparent)',
+        color: 'var(--dsw-alias-label-primary, #eee)',
+        fontSize: 12,
+        lineHeight: 1.5,
+      },
+      degradedSub: {
+        marginTop: 2,
+        color: 'var(--dsw-alias-label-secondary, #9aa4b2)',
+        fontSize: 11,
+      },
     }
 
     const badgeColor = (tone) => {
@@ -296,6 +315,14 @@ window.__ModuleLoader__.load({
         ),
         state.status === 'failed'
           ? h('div', { style: { ...styles.footer, color: badgeColor('bad') } }, `${t('panel.failed')}：${state.error}`)
+          : null,
+        data && data.degraded
+          ? h(
+              'div',
+              { style: styles.degraded },
+              h('div', { style: { fontWeight: 600 } }, t('panel.degraded')),
+              h('div', { style: styles.degradedSub }, t('panel.degradedHow')),
+            )
           : null,
         !rows.length && state.status !== 'loading'
           ? h('div', { style: styles.footer }, t('panel.empty'))

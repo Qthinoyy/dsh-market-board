@@ -70,6 +70,51 @@
 - 完整说明（数据流、阶段判定、配置表、限制）：[docs/DETAIL.md](docs/DETAIL.md)
 - 版本记录：[CHANGELOG.md](CHANGELOG.md)
 
+## 首次使用：GitHub 配额
+
+看板的数据来自两个公共接口：**npm registry**（版本、下载、市场收录）与 **GitHub API**（仓库、Stars、PR）。npm 侧免费不限量，GitHub 侧则取决于你带不带 token：
+
+| 来源 | 配额 | 结果 |
+| --- | --- | --- |
+| 不带 token（匿名） | **60 次/小时** | 一轮采集要发 6~10 次请求，几分钟就把配额打光 → Stars 显示「—」、PR 显示「PR 不可达」 |
+| 带 token | **5000 次/小时** | 数据完整，正常刷新不会碰到上限 |
+
+所以第一次用，建议先花一分钟建一个**只读** token。
+
+### 创建一个只读 token
+
+1. GitHub → **Settings** → **Developer settings** → **Personal access tokens** → **Fine-grained tokens** → **Generate new token**
+2. **Repository access** 选 **Public repositories (Read-only)**
+3. **Permissions** 一个都不要勾，全部保持 **No access**（看板只读公开仓库，不需要任何权限）
+4. 生成后复制 `github_pat_...`，填到下面任意一个入口
+
+这样配额从 60 次/小时提到 **5000 次/小时**，而且**没有任何写权限**——只读，泄露也改不了仓库。
+
+### 填到哪里
+
+| 入口 | 做法 |
+| --- | --- |
+| **DSH 设置界面**（推荐） | 「设置 → 插件 → 上架看板」，直接填 `githubToken`；`cacheSeconds` 也在这里改 |
+| profile 的 `cordis.patch.yml` | 给 `market-board` 行加 `config.githubToken: 'github_pat_...'` |
+
+### 不配 token 也能用
+
+- **npm 侧数据完整**：版本、下载 7d、审计、市场收录照常显示。
+- 只有 **Stars** 与 **PR** 两列降级（「—」与「PR 不可达」）。
+- 缓存自动从 60 秒拉长到 **30 分钟**，避免几分钟就把配额用光。
+- 面板顶部会出现一条**黄色提示条**，说明原因并指引去设置里粘贴 token。
+
+### 环境变量兜底
+
+不想让 token 落在任何配置文件里，就用环境变量：
+
+```bash
+export GITHUB_TOKEN=github_pat_...
+export GH_TOKEN=github_pat_...   # 二选一即可
+```
+
+优先级：DSH 设置界面 / `cordis.patch.yml` 的 `config` > `GITHUB_TOKEN` > `GH_TOKEN`。
+
 ## 看板显示什么
 
 | 列 | 含义 |
