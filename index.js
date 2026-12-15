@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url'
 export const name = 'market-board'
 export const inject = ['connection', 'tools']
 
-const VERSION = '0.1.6'
+const VERSION = '0.1.7'
 const ROUTE = 'market-board'
 const ROUTES = { data: `/api/${ROUTE}.data` }
 /**
@@ -363,7 +363,11 @@ export function stageOf(entry) {
 
 async function collect(config = {}) {
   const startedAt = Date.now()
-  const token = String(config.githubToken || '').trim()
+  // 依次取：插件配置 → 环境变量。建议配一个「只读、无 scope」的专用 token，
+  // 它只用于把匿名 60 次/小时的配额提到 5000，不具备任何写权限。
+  const token = String(
+    config.githubToken || process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '',
+  ).trim()
   const upstream = 'awesome-dsh-plugin/awesome-dsh-plugin'
   const tracked = Array.isArray(config.tracked) && config.tracked.length ? config.tracked : DEFAULT_TRACKED
   const history = readAuditHistory(config)
