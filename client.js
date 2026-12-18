@@ -4,7 +4,7 @@
  * 挂载：`main` 槽 keyed（key = 'market-board'）→ Panel；
  *      `sidebar.panellist` 槽 list（id = 'market-board'）→ PanelIcon。
  *
- * 数据：只读 `GET api/market-board.data`（`?refresh=1` 跳缓存）。
+ * 数据：只读 `GET api/market-board.data?owner=<owner>`（`&refresh=1` 跳缓存）。
  * 语言：`ctx.locale.register('marketBoard', { zh, en })`，所有可见文字走字典。
  * 主题：只用 `--dsw-alias-*` token；类名全部 `mbd-` 前缀。
  */
@@ -25,6 +25,8 @@ window.__ModuleLoader__.load({
     const NS = 'marketBoard'
     const ROUTE = 'market-board'
     const CACHE_BUST = 'api/' + ROUTE + '.data'
+    const OWNER_STORAGE_KEY = 'market-board.owner'
+    const DEFAULT_OWNER = 'Qthinoyy'
 
     const zh = {
       'panel.title': '上架看板',
@@ -33,10 +35,14 @@ window.__ModuleLoader__.load({
       'panel.timeout': '请求超时（采集可能卡在网络请求上），稍后再试',
       'panel.failed': '状态拉取失败',
       'panel.empty': '还没有追踪任何插件',
+      'panel.emptyOwner': '该 owner 下没有已上架插件',
       'panel.refresh': '刷新',
       'panel.refreshing': '刷新中…',
       'panel.updated': '更新于 {time}',
       'panel.auto': '每 60 秒自动刷新',
+      'owner.label': 'owner',
+      'owner.confirm': '确认',
+      'owner.current': 'owner: {owner}',
       'panel.degraded': '未配置 GitHub token：匿名接口只有 60 次/小时，Stars 与 PR 可能显示不全。',
       'panel.degradedHow': '在「设置 → 插件 → 上架看板」里粘贴一个只读 token（Public repositories 只读、不需要任何权限）即可恢复完整数据。',
       'panel.footer': '数据来自 npm registry、GitHub API 与本机审计历史；只读，不写入任何仓库。',
@@ -62,6 +68,7 @@ window.__ModuleLoader__.load({
       'stage.failed': 'CI 失败',
       'stage.running': 'CI 进行中',
       'stage.pending': '等待 CI',
+      'stage.listed': '已上架',
       'detail.npm': 'npm 未发布',
       'detail.repo': '仓库创建于 {time}',
       'detail.history': '审计历史：{count} 条',
@@ -74,10 +81,14 @@ window.__ModuleLoader__.load({
       'panel.timeout': 'Request timed out (collection is probably stuck on a network call); try again shortly.',
       'panel.failed': 'Failed to load status',
       'panel.empty': 'No plugins tracked',
+      'panel.emptyOwner': 'No listed plugins under this owner',
       'panel.refresh': 'Refresh',
       'panel.refreshing': 'Refreshing…',
       'panel.updated': 'Updated {time}',
       'panel.auto': 'Auto refresh every 60s',
+      'owner.label': 'owner',
+      'owner.confirm': 'Confirm',
+      'owner.current': 'owner: {owner}',
       'panel.degraded': 'No GitHub token configured: the anonymous API allows 60 requests/hour, so Stars and PR status may be incomplete.',
       'panel.degradedHow': 'Paste a read-only token in Settings → Plugins → Market Board (public repositories, no permissions needed) to restore full data.',
       'panel.footer': 'Data comes from the npm registry, the GitHub API and local audit history. Read-only; nothing is written.',
@@ -103,6 +114,7 @@ window.__ModuleLoader__.load({
       'stage.failed': 'CI failed',
       'stage.running': 'CI running',
       'stage.pending': 'Awaiting CI',
+      'stage.listed': 'Listed',
       'detail.npm': 'not published',
       'detail.repo': 'Repo created {time}',
       'detail.history': 'Audit history: {count}',
@@ -161,9 +173,45 @@ window.__ModuleLoader__.load({
       }
     }
 
+    const readStoredOwner = () => {
+      try {
+        const raw = window.localStorage && typeof window.localStorage.getItem === 'function'
+          ? window.localStorage.getItem(OWNER_STORAGE_KEY)
+          : null
+        const value = String(raw == null ? '' : raw).trim()
+        return value || DEFAULT_OWNER
+      } catch {
+        return DEFAULT_OWNER
+      }
+    }
+
+    const writeStoredOwner = (owner) => {
+      try {
+        if (window.localStorage && typeof window.localStorage.setItem === 'function') {
+          window.localStorage.setItem(OWNER_STORAGE_KEY, owner)
+        }
+      } catch {
+        /* 存储不可用时忽略 */
+      }
+    }
+
+    const buildBoardUrl = (owner, force) => {
+      const query = `?owner=${encodeURIComponent(owner)}`
+      return force ? `${CACHE_BUST}${query}&refresh=1` : `${CACHE_BUST}${query}`
+    }
+
+    const stageText = (stage) => {
+      const id = (stage && stage.id) || 'pending'
+      const key = `stage.${id}`
+      const text = t(key)
+      if (text !== key) return text
+      return stage && stage.label ? String(stage.label) : text
+    }
+
     const stageTone = (id) => {
       if (id === 'merged') return 'ok'
       if (id === 'green') return 'ok'
+      if (id === 'listed') return 'ok'
       if (id === 'failed') return 'bad'
       if (id === 'running') return 'busy'
       if (id === 'closed') return 'bad'
@@ -184,7 +232,19 @@ window.__ModuleLoader__.load({
       header: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: '12px' },
       title: { margin: 0, fontSize: '15px', fontWeight: 600 },
       subtitle: { color: 'var(--dsw-alias-text-secondary, #93a4c4)', fontSize: '12px' },
-      actions: { display: 'flex', alignItems: 'center', gap: '8px' },
+      actions: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', justifyContent: 'flex-end' },
+      ownerForm: { display: 'flex', alignItems: 'center', gap: '6px' },
+      ownerLabel: { color: 'var(--dsw-alias-text-secondary, #93a4c4)', fontSize: '12px' },
+      ownerInput: {
+        width: '120px',
+        border: '1px solid var(--dsw-alias-border-default, #2c3a55)',
+        background: 'var(--dsw-alias-surface-default, #111a2b)',
+        color: 'inherit',
+        borderRadius: '8px',
+        padding: '4px 8px',
+        fontSize: '12px',
+        outline: 'none',
+      },
       button: {
         border: '1px solid var(--dsw-alias-border-default, #2c3a55)',
         background: 'var(--dsw-alias-surface-raised, #182238)',
@@ -237,9 +297,21 @@ window.__ModuleLoader__.load({
 
     function Panel() {
       const [state, setState] = useState({ status: 'loading', data: null, error: '' })
+      const initialOwnerRef = useRef(null)
+      if (initialOwnerRef.current === null) initialOwnerRef.current = readStoredOwner()
+      const [ownerInput, setOwnerInput] = useState(initialOwnerRef.current)
+      const [owner, setOwner] = useState(initialOwnerRef.current)
+      const effectiveOwnerRef = useRef(initialOwnerRef.current)
+      const requestSeqRef = useRef(0)
+      const inFlightRef = useRef(false)
       const timer = useRef(null)
 
-      const load = useCallback(async (force) => {
+      const load = useCallback(async (force, nextOwner) => {
+        const requested = String(nextOwner == null ? effectiveOwnerRef.current : nextOwner).trim()
+          || effectiveOwnerRef.current
+          || DEFAULT_OWNER
+        const seq = ++requestSeqRef.current
+        inFlightRef.current = true
         try {
           setState((prev) => ({ ...prev, status: prev.data ? 'refreshing' : 'loading', error: '' }))
           const transport = window.__DSH_TRANSPORT__
@@ -248,7 +320,7 @@ window.__ModuleLoader__.load({
           const guard = controller ? setTimeout(() => controller.abort(), 45_000) : null
           let response
           try {
-            response = await doFetch(force ? `${CACHE_BUST}?refresh=1` : CACHE_BUST, {
+            response = await doFetch(buildBoardUrl(requested, force), {
               method: 'GET',
               headers: { accept: 'application/json' },
               credentials: 'same-origin',
@@ -259,26 +331,56 @@ window.__ModuleLoader__.load({
           }
           if (!response.ok) throw new Error(`HTTP ${response.status}`)
           const data = await response.json()
+          if (seq !== requestSeqRef.current) return false
           syncLocale()
+          const effective = data && data.owner != null && String(data.owner).trim()
+            ? String(data.owner).trim()
+            : requested
+          effectiveOwnerRef.current = effective
+          writeStoredOwner(effective)
+          setOwner(effective)
+          setOwnerInput(effective)
           setState({ status: 'ready', data, error: '' })
+          return true
         } catch (error) {
+          if (seq !== requestSeqRef.current) return false
           const message = error && error.name === 'AbortError'
             ? t('panel.timeout')
             : String((error && error.message) || error)
           setState((prev) => ({ ...prev, status: 'failed', error: message }))
+          return false
+        } finally {
+          if (seq === requestSeqRef.current) inFlightRef.current = false
         }
       }, [])
 
       useEffect(() => {
-        load(false)
-        timer.current = setInterval(() => load(false), 60000)
+        load(false, initialOwnerRef.current)
+        timer.current = setInterval(() => {
+          if (inFlightRef.current) return
+          load(false)
+        }, 60000)
         return () => {
           if (timer.current) clearInterval(timer.current)
         }
       }, [load])
 
+      const submitOwner = () => {
+        const typed = String(ownerInput == null ? '' : ownerInput).trim()
+        const nextOwner = typed || effectiveOwnerRef.current || DEFAULT_OWNER
+        setOwnerInput(nextOwner)
+        load(false, nextOwner)
+      }
+
       const data = state.data
       const rows = (data && Array.isArray(data.rows) && data.rows) || []
+      const busy = state.status === 'loading' || state.status === 'refreshing'
+      const failed = state.status === 'failed'
+      const knownOwner = (value) => {
+        const text = value == null ? '' : String(value).trim()
+        return text || ''
+      }
+      const shownOwner = knownOwner(data && data.owner) || knownOwner(owner) || effectiveOwnerRef.current || DEFAULT_OWNER
 
       return h(
         'div',
@@ -296,12 +398,54 @@ window.__ModuleLoader__.load({
             'div',
             { style: styles.actions },
             h(
+              'form',
+              {
+                style: styles.ownerForm,
+                onSubmit: (event) => {
+                  if (event && typeof event.preventDefault === 'function') event.preventDefault()
+                  submitOwner()
+                },
+              },
+              h('label', { htmlFor: 'mbd-owner-input', style: styles.ownerLabel }, t('owner.label')),
+              h('input', {
+                id: 'mbd-owner-input',
+                type: 'text',
+                value: ownerInput,
+                placeholder: DEFAULT_OWNER,
+                autoComplete: 'off',
+                spellCheck: false,
+                'aria-label': t('owner.label'),
+                style: styles.ownerInput,
+                onChange: (event) => setOwnerInput(event && event.target ? event.target.value : ''),
+                onKeyDown: (event) => {
+                  if (event && event.key === 'Enter') {
+                    if (typeof event.preventDefault === 'function') event.preventDefault()
+                    submitOwner()
+                  }
+                },
+              }),
+              h(
+                'button',
+                {
+                  type: 'submit',
+                  style: styles.button,
+                  onClick: (event) => {
+                    if (event && typeof event.preventDefault === 'function') event.preventDefault()
+                    submitOwner()
+                  },
+                  disabled: busy,
+                  'data-action': 'owner-confirm',
+                },
+                t('owner.confirm'),
+              ),
+            ),
+            h(
               'button',
               {
                 type: 'button',
                 style: styles.button,
                 onClick: () => load(true),
-                disabled: state.status === 'loading' || state.status === 'refreshing',
+                disabled: busy,
               },
               state.status === 'refreshing' ? t('panel.refreshing') : t('panel.refresh'),
             ),
@@ -311,9 +455,10 @@ window.__ModuleLoader__.load({
           'div',
           { style: styles.meta },
           h('span', null, data ? t('panel.updated', { time: formatTime(data.generatedAt) }) : t('panel.loading')),
+          h('span', null, t('owner.current', { owner: shownOwner })),
           h('span', null, t('panel.auto')),
         ),
-        state.status === 'failed'
+        failed
           ? h('div', { style: { ...styles.footer, color: badgeColor('bad') } }, `${t('panel.failed')}：${state.error}`)
           : null,
         data && data.degraded
@@ -324,9 +469,11 @@ window.__ModuleLoader__.load({
               h('div', { style: styles.degradedSub }, t('panel.degradedHow')),
             )
           : null,
-        !rows.length && state.status !== 'loading'
-          ? h('div', { style: styles.footer }, t('panel.empty'))
-          : h(
+        !rows.length && !busy && !failed
+          ? h('div', { style: styles.footer }, t('panel.emptyOwner'))
+          : !rows.length && failed
+            ? null
+            : h(
               'div',
               { style: styles.tableWrap },
               h(
@@ -443,7 +590,7 @@ window.__ModuleLoader__.load({
                         h(
                           'span',
                           { style: { ...styles.badge, color: badgeColor(row.stage && stageTone(row.stage.id)) } },
-                          t(`stage.${(row.stage && row.stage.id) || 'pending'}`),
+                          stageText(row.stage),
                         ),
                       ),
                     ),
@@ -543,7 +690,23 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale'],
       apply,
-      __internals: { PANEL_ID, NS, ROUTE, TEXT: { zh, en }, localeState, syncLocale, detectLanguage, normalizeLocale, stageTone },
+      __internals: {
+        PANEL_ID,
+        NS,
+        ROUTE,
+        TEXT: { zh, en },
+        localeState,
+        syncLocale,
+        detectLanguage,
+        normalizeLocale,
+        stageTone,
+        stageText,
+        OWNER_STORAGE_KEY,
+        DEFAULT_OWNER,
+        readStoredOwner,
+        writeStoredOwner,
+        buildBoardUrl,
+      },
     }
   },
 })

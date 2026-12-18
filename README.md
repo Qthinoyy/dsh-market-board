@@ -1,6 +1,6 @@
 # 上架看板 · DSH Market Board
 
-`@ouyangqiusheng/dsh-market-board` — DeepSeek Harness 的**只读上架看板**：把每个插件的 npm 版本、engines 兼容性、最近一次审计结果、PR 的 `check` 与 `Submission gate` 结论、以及当前上架阶段汇总成一张表。
+`@ouyangqiusheng/dsh-market-board` — DeepSeek Harness 的**只读上架看板**：把每个插件的 npm 版本、engines 兼容性、最近一次审计结果、PR 的 `check` 与 `Submission gate` 结论、以及当前上架阶段汇总成一张表。默认**按 owner 从市场目录 `dsh-plugin-catalog` 自动列出**该 owner 名下的插件，不用手写追踪名单。
 
 > 安装：`plugin_manager` → `install_bundle`，`target` 填包名 `@ouyangqiusheng/dsh-market-board`，或指向本地目录 / `.tgz`。
 
@@ -8,7 +8,7 @@
 
 ## 为什么需要它
 
-上架状态散落在四个地方：npm registry（版本与 engines）、GitHub 仓库（年龄、topics）、PR 的 check runs（`check` / `Submission gate`）、本机审计历史（`plugin-audit`）。每次都要分别去查，换台电脑还得重来。
+上架状态散落在几个地方：npm registry（版本与 engines）、GitHub 仓库（年龄、topics）、PR 的 check runs（`check` / `Submission gate`）、本机审计历史（`plugin-audit`），以及市场目录 `dsh-plugin-catalog`（谁已被收录）。每次都要分别去查，换台电脑还得重来。
 
 这个插件把它们合成一张表，**任何机器打开都是同一份实时状态**——因为它每次都从公共接口现取，不依赖本地写入。
 
@@ -16,12 +16,14 @@
 
 | 列 | 来源 | 含义 |
 |---|---|---|
-| 插件 / 仓库 | 配置 | 追踪的包与对应 GitHub 仓库 |
+| 插件 / 仓库 | 市场目录 `dsh-plugin-catalog`（或配置） | 默认列出该 owner 名下的插件；`tracked` 兼容模式下取配置的白名单 |
 | 版本 | npm registry | `dist-tags.latest` 与发布时间 |
+| 下载 7d | npm downloads API | 最近 7 天下载量（尚未统计时按 0） |
+| Stars | GitHub API | 仓库 star 数（匿名配额紧张时可能为 `—`） |
 | engines.dsh | npm registry | 该版本声明的宿主范围（判断 0.3.x 兼容） |
 | 审计 | 本机 `~/.dsh/plugin-audit/history.jsonl` | 最近一次 `plugin_audit` 的通过项 / 总数 / 阻塞数 |
-| PR | GitHub API | PR 编号与链接 |
-| 阶段 | 计算 | 未提 PR / 等待 CI / CI 进行中 / CI 失败 / 双绿·等合并 / 已合并 / 已关闭 |
+| PR | GitHub API | PR 编号与链接；owner 模式下不按 PR 查，显示 `—` |
+| 阶段 | 计算 | 未提 PR / 已上架 / 等待 CI / CI 进行中 / CI 失败 / 双绿·等合并 / 已合并 / 已关闭 |
 
 ## 工具
 
@@ -33,12 +35,17 @@
 
 ## 配置
 
-在 profile 的 `cordis.patch.yml` 里给 `market-board` 行加 `config`：
+`owner` 默认值 `Qthinoyy`，可在 DSH 设置界面（「设置 → 插件 → 上架看板」）里改，也可以在 profile 的 `cordis.patch.yml` 里给 `market-board` 行加 `config`：
 
 ```yaml
 - id: market-board
   name: '@ouyangqiusheng/dsh-market-board'
   config:
+    owner: Qthinoyy      # 默认按该 owner 从市场目录列出插件（大小写不敏感）
+    githubToken: ''      # 可选：匿名 API 每小时 60 次，配额紧张时填 token
+    cacheSeconds: 60     # 服务端缓存秒数（10–600）
+    auditHistory: ''     # 可选：自定义审计历史文件路径
+    # 兼容旧版（给开发者用）：tracked 非空时走原来的白名单模式，不再按 owner 过滤
     tracked:
       - key: edge
         name: '@ouyangqiusheng/dsh-browser-control-edge'
@@ -48,15 +55,14 @@
         name: dsh-heixin-baogongtou
         repo: Qthinoyy/dsh-heixin-baogongtou
         pr: 22383
-    githubToken: ''      # 可选：匿名 API 每小时 60 次，配额紧张时填 token
-    cacheSeconds: 60     # 服务端缓存秒数（10–600）
-    auditHistory: ''     # 可选：自定义审计历史文件路径
 ```
+
+`tracked` 非空时走兼容的白名单模式（给开发者用）；不写 `tracked` 就是默认的 owner 模式。
 
 ## 只读与隐私
 
-- 不写入任何仓库、PR、npm 包；不修改被追踪的插件。
-- 只用公开接口：`registry.npmjs.org`、`api.github.com`（匿名或你提供的 token）、本机审计历史文件。
+- 不写入任何仓库、PR、npm 包；不修改任何被列出的插件。
+- 只用公开接口：`registry.npmjs.org`（含 `dsh-plugin-catalog` 的 tarball）、`api.github.com`（匿名或你提供的 token）、本机审计历史文件。
 - 不读取页面 DOM、不注入脚本；面板只是渲染 Host 返回的 JSON。
 
 ## 已知限制
@@ -94,7 +100,7 @@
 
 | 入口 | 做法 |
 | --- | --- |
-| **DSH 设置界面**（推荐） | 「设置 → 插件 → 上架看板」，直接填 `githubToken`；`cacheSeconds` 也在这里改 |
+| **DSH 设置界面**（推荐） | 「设置 → 插件 → 上架看板」，直接填 `githubToken`；`owner` 与 `cacheSeconds` 也在这里改 |
 | profile 的 `cordis.patch.yml` | 给 `market-board` 行加 `config.githubToken: 'github_pat_...'` |
 
 ### 不配 token 也能用
@@ -117,14 +123,27 @@ export GH_TOKEN=github_pat_...   # 二选一即可
 
 ## 看板显示什么
 
+默认**按 owner 从市场目录 `dsh-plugin-catalog` 自动列出**该 owner 名下的插件（不用手写名单）；顶部输入框可换 owner。列表行继续显示：插件、npm 版本、下载 7d、Stars、engines.dsh、审计、市场、PR、阶段。
+
 | 列 | 含义 |
 | --- | --- |
-| 插件 / 版本 | 本地追踪项与 npm 上的 latest |
+| 插件 / 版本 | 市场目录里该 owner 名下的插件与 npm 上的 latest（`tracked` 模式下为配置的追踪项） |
+| 下载 7d | npm 最近一周下载量（该包还没被统计时按 0） |
+| Stars | GitHub 仓库的 star 数（匿名或 token 受配额影响） |
 | engines.dsh | 该版本声明的 DSH 版本范围（市场兼容过滤就看它） |
 | 审计 | 最近一次 `plugin_audit` 结果（读 `~/.dsh/plugin-audit/history.jsonl`） |
 | **市场** | 条目是否已并入上游 `data/plugins/`、官网详情页是否 200、条目 category |
-| PR | 提给 `awesome-dsh-plugin` 的 PR 及其检查结论 |
-| 阶段 | 由 PR/检查推出的上架阶段（未提 PR / CI 进行中 / CI 失败 / 双绿·等合并 / 已合并） |
+| PR | 提给 `awesome-dsh-plugin` 的 PR 及其检查结论；**owner 模式下不按 PR 查，显示 `—`** |
+| 阶段 | 由 PR/检查与市场收录推出的上架阶段（未提 PR / 已上架 / CI 进行中 / CI 失败 / 双绿·等合并 / 已合并） |
 
 > 「市场」列问的是上游条目文件与官网页面，**不是**你本地市场里能否搜到。
-> 中国区市场读的是 npm 包 `dsh-plugin-catalog`，它每晚由上游构建发布，可能滞后一天。
+> owner 名单与「市场」信息都来自 npm 包 `dsh-plugin-catalog` 的 `plugins.json`（约 7MB，缓存 10 分钟）；中国区市场也读它，它每晚由上游构建发布，可能滞后一天。
+
+## 按 owner 列出插件（owner 输入框）
+
+- **数据源**：npm 包 **`dsh-plugin-catalog`** 的 `plugins.json` —— 看板拉 `registry.npmjs.org/dsh-plugin-catalog/latest` → `dist.tarball` → 解 tar → `package/plugins.json`。包约 7MB，服务端缓存 10 分钟。
+- **过滤**：按 `owner` 过滤，大小写不敏感；例如 `owner=Qthinoyy` 实测 6 条（revive、disk-cleaner、heixin-baogongtou、xmind-excel、browser-control-edge、market-board）。
+- **输入框**：面板顶部有 **owner 输入框 + 确认按钮**。初始值取上次输入过的 owner（保存在浏览器 `localStorage`），没有则用 `Qthinoyy`；输入为空时沿用上一次；按回车也能提交。
+- **接口**：`GET /api/market-board.data?owner=<owner>`（加 `&refresh=1` 跳过缓存）。响应新增 `owner`（实际生效的 owner）与 `mode`（`catalog` 或 `tracked`）。
+- **阶段**：owner 模式下 PR 列显示 `—`（不按 PR 查）；如果市场目录里已有条目、但没查到 PR，阶段显示 **已上架**。
+- **兼容**：`config.tracked` 非空时仍走旧的 `tracked` 白名单模式（`mode: 'tracked'`），此时 PR 列照旧按配置查。

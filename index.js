@@ -14,11 +14,12 @@ import * as tls from 'node:tls'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { gunzipSync } from 'node:zlib'
 
 export const name = 'market-board'
 export const inject = ['connection', 'tools']
 
-const VERSION = '0.2.0'
+const VERSION = '0.3.0'
 const ROUTE = 'market-board'
 const ROUTES = { data: `/api/${ROUTE}.data` }
 /**
@@ -45,7 +46,7 @@ try {
 const CACHE_MS = 60_000
 const HTTP_HELPER = fileURLToPath(new URL('./lib/http.mjs', import.meta.url))
 
-/** 默认追踪的插件（可在 config.tracked 覆盖）。 */
+/** 旧版默认追踪白名单（保留作兼容展示 / 兼容断言；仅显式传入非空 config.tracked 时启用）。 */
 const DEFAULT_TRACKED = [
   {
     key: 'edge',
@@ -75,6 +76,7 @@ const DEFAULT_TRACKED = [
 
 export const DEFAULTS = {
   tracked: DEFAULT_TRACKED,
+  owner: 'Qthinoyy',
   githubToken: '',
   cacheSeconds: 180,
   auditHistory: '',
@@ -83,8 +85,9 @@ export const DEFAULTS = {
 /** 只有标记 editable 的字段会出现在 DSH「设置 → 插件」界面里 */
 const editable = (schema) => schema.extra('volatile', true)
 
-/** 可配置项：token 留空即匿名降级（60 次/小时），缓存秒数留空按 180 秒。 */
+/** 可配置项：owner 默认 Qthinoyy；token 留空即匿名降级（60 次/小时），缓存秒数留空按 180 秒。 */
 export const Config = z.object({
+  owner: editable(z.string().loose()),
   githubToken: editable(z.string().loose()),
   cacheSeconds: editable(z.number().loose()),
 }).loose()
@@ -277,6 +280,177 @@ async function fetchNpm(packageName) {
   }
 }
 
+/** 市场目录：npm 包 dsh-plugin-catalog 的 plugins.json（约 7MB，进程内缓存 10 分钟）。 */
+const CATALOG_META_URL = 'https://registry.npmjs.org/dsh-plugin-catalog/latest'
+const CATALOG_TTL_MS = 10 * 60_000
+const CATALOG_TARBALL_TIMEOUT_MS = 45_000
+/** 国内镜像同版本 tarball；与 npmjs 并发竞速，谁先回谁算数。 */
+const CATALOG_MIRROR_URL = (version) => `https://registry.npmmirror.com/dsh-plugin-catalog/-/dsh-plugin-catalog-${version}.tgz`
+const CATALOG_META_MIRROR_URL = 'https://registry.npmmirror.com/dsh-plugin-catalog/latest'
+let catalogCache = null
+let catalogInflight = null
+
+const NUL = String.fromCharCode(0)
+
+/** 从仓库 URL 里取 owner/repo（容忍末尾斜杠、.git、查询串、子路径）。 */
+function repoFromUrl(url) {
+  const text = String(url || '').trim()
+  if (!text) return ''
+  const clean = (part) => {
+    let value = String(part || '').split('?')[0].split('#')[0]
+    if (value.toLowerCase().endsWith('.git')) value = value.slice(0, -4)
+    return value
+  }
+  try {
+    const parsed = new URL(text)
+    const parts = parsed.pathname.split('/').filter(Boolean)
+    if (parts.length >= 2) return `${clean(parts[0])}/${clean(parts[1])}`
+  } catch {
+    /* 不是完整 URL：再按 github.com/owner/repo 提取 */
+  }
+  const marker = 'github.com/'
+  const at = text.toLowerCase().indexOf(marker)
+  if (at >= 0) {
+    const parts = text.slice(at + marker.length).split('/').filter(Boolean)
+    if (parts.length >= 2) return `${clean(parts[0])}/${clean(parts[1])}`
+  }
+  return ''
+}
+
+/** 从市场目录 plugins 数组里按 owner 过滤（trim + 大小写不敏感）。 */
+export function selectOwnerPlugins(plugins, owner) {
+  if (!Array.isArray(plugins)) return []
+  const wanted = String(owner || '').trim().toLowerCase()
+  if (!wanted) return []
+  return plugins.filter((plugin) => {
+    if (!plugin || typeof plugin !== 'object') return false
+    return String(plugin.owner || '').trim().toLowerCase() === wanted
+  })
+}
+
+/**
+ * 手写最小 tar 解析：从 gzip 的 tarball 里取出 package/plugins.json 并解析。
+ * 只认普通文件（typeflag '0' 或 NUL）；GNU longname / PAX 条目按 size 跳过即可。
+ */
+export function parseCatalogTar(buf) {
+  try {
+    if (buf == null) throw new Error('输入为空')
+    let tar
+    try {
+      tar = gunzipSync(Buffer.isBuffer(buf) ? buf : Buffer.from(buf))
+    } catch (error) {
+      throw new Error(`解压 gzip 失败（${String((error && error.message) || error)}）`)
+    }
+    let offset = 0
+    let payload = null
+    while (offset + 512 <= tar.length) {
+      const header = tar.subarray(offset, offset + 512)
+      if (header.every((byte) => byte === 0)) break
+      const rawName = header.subarray(0, 100).toString('utf8')
+      const name = rawName.split(NUL)[0].replace(/^\.\//, '')
+      const sizeText = header.subarray(124, 136).toString('ascii').split(NUL)[0].trim()
+      const size = parseInt(sizeText || '0', 8)
+      if (!Number.isFinite(size) || size < 0) throw new Error(`tar 头 size 非法（${name || '未知条目'}）`)
+      const typeflag = String.fromCharCode(header[156] || 0)
+      const dataStart = offset + 512
+      if (name === 'package/plugins.json' && (typeflag === '0' || typeflag === NUL)) {
+        if (dataStart + size > tar.length) throw new Error('package/plugins.json 数据被截断')
+        payload = tar.subarray(dataStart, dataStart + size)
+        break
+      }
+      offset = dataStart + Math.ceil(size / 512) * 512
+    }
+    if (!payload) throw new Error('未找到 package/plugins.json')
+    try {
+      return JSON.parse(payload.toString('utf8'))
+    } catch (error) {
+      throw new Error(`plugins.json 不是合法 JSON（${String((error && error.message) || error)}）`)
+    }
+  } catch (error) {
+    const message = String((error && error.message) || error)
+    if (message.startsWith('catalog tarball 解析失败：')) throw error
+    throw new Error(`catalog tarball 解析失败：${message}`)
+  }
+}
+
+/** 市场目录条目 → 旧 tracked 行的骨架（纯映射，供 owner 模式复用与单测）。 */
+export function catalogEntryToTracked(entry) {
+  const source = entry && typeof entry === 'object' ? entry : {}
+  return {
+    key: source.name ?? '',
+    name: source.npm || source.name || '',
+    repo: repoFromUrl(source.url),
+    pr: null,
+    catalog: {
+      version: source.version || '',
+      stars: source.stars,
+      downloads: source.downloads,
+      category: source.category || '',
+      page: source.page || '',
+      added: source.added || '',
+      description: source.description || null,
+    },
+  }
+}
+
+/** 取市场目录 plugins.json：registry 元数据 → dist.tarball → 解 tar，成功后在进程内缓存 10 分钟。 */
+async function fetchCatalog() {
+  if (catalogCache && Date.now() - catalogCache.at < CATALOG_TTL_MS) return catalogCache.data
+  if (catalogInflight) return catalogInflight
+  catalogInflight = (async () => {
+    const fail = (message) => {
+      throw new Error(`读取市场目录失败：${message}`)
+    }
+    let meta = await httpJson(CATALOG_META_URL, { Accept: 'application/json' })
+    if (!meta || !meta.ok || !meta.json) meta = await httpJson(CATALOG_META_MIRROR_URL, { Accept: 'application/json' })
+    if (!meta || !meta.ok || !meta.json) {
+      fail(`目录元数据不可用（${meta && meta.status ? `HTTP ${meta.status}` : (meta && meta.error) || '无响应'}）`)
+    }
+    const tarball = meta.json && meta.json.dist && meta.json.dist.tarball
+    if (!tarball || typeof tarball !== 'string') fail('目录元数据缺少 dist.tarball')
+    // 7.7MB 的 tarball：npmjs 直连实测 ~17s、偶发超 30s；npmmirror ~1.5s。
+    // 两个源并发竞速，第一个成功解析的直接采用，其余 abort。
+    const version = String((meta.json && meta.json.version) || '').trim()
+    const candidates = []
+    if (version) candidates.push(CATALOG_MIRROR_URL(version))
+    candidates.push(tarball)
+    const ctrls = candidates.map(() => new AbortController())
+    const timers = ctrls.map((ctrl) => setTimeout(() => { try { ctrl.abort() } catch {} }, CATALOG_TARBALL_TIMEOUT_MS))
+    const attempts = candidates.map(async (url, i) => {
+      let res
+      try {
+        res = await fetch(url, { headers: { 'User-Agent': 'dsh-market-board' }, signal: ctrls[i].signal })
+      } catch (error) {
+        const reason = error && (error.name === 'AbortError' || error.name === 'TimeoutError')
+          ? `超时 ${CATALOG_TARBALL_TIMEOUT_MS / 1000} 秒`
+          : String((error && error.message) || error)
+        throw new Error(`${reason}（${url}）`)
+      }
+      if (!res || !res.ok) throw new Error(`HTTP ${res ? res.status : '无响应'}（${url}）`)
+      const buf = Buffer.from(await res.arrayBuffer())
+      return parseCatalogTar(buf)
+    })
+    let data
+    try {
+      data = await Promise.any(attempts)
+    } catch (error) {
+      const reasons = (error && error.errors ? error.errors : [error]).map((e) => String((e && e.message) || e))
+      fail(`下载/解析目录 tarball 失败（${reasons.join('；')}）`)
+    } finally {
+      for (const t of timers) clearTimeout(t)
+      for (const c of ctrls) { try { c.abort() } catch {} }
+    }
+    if (!data || typeof data !== 'object' || !Array.isArray(data.plugins)) {
+      fail('目录 plugins.json 缺少 plugins 数组')
+    }
+    catalogCache = { at: Date.now(), data }
+    return data
+  })().finally(() => {
+    catalogInflight = null
+  })
+  return catalogInflight
+}
+
 /** 从 403 响应里读出 GitHub 配额的恢复时间，给客户端一个能等的提示。 */
 function rateLimitNote(res) {
   if (!res || res.status !== 403) return ''
@@ -363,6 +537,9 @@ const anyFailed = (pull) => {
 /** 上架阶段（单一真相源，Client 只做展示）。 */
 export function stageOf(entry) {
   const pull = entry.pull
+  const market = entry.market
+  // owner 模式：市场目录里已有条目、又没有 PR 可查时，直接算「已上架」。
+  if (!entry.pr && market && market.ok && market.entry) return { id: 'listed', label: '已上架' }
   if (!entry.pr) return { id: 'not-submitted', label: '未提 PR' }
   if (!pull || !pull.ok) return { id: 'unavailable', label: 'PR 不可达' }
   if (pull.merged) return { id: 'merged', label: '已合并' }
@@ -373,7 +550,21 @@ export function stageOf(entry) {
   return { id: 'pending', label: '等待 CI' }
 }
 
-async function collect(config = {}) {
+/** 把一条审计记录压成行里的 audit 摘要（旧 tracked 模式与新 owner 模式共用）。 */
+function auditSummary(record) {
+  if (!record) return null
+  return {
+    at: record.at,
+    version: record.version || '',
+    passed: num(record.passed),
+    total: num(record.total),
+    verdict: record.verdict === true,
+    blockers: num(record.blockers),
+    warns: num(record.warns),
+  }
+}
+
+async function collect(config = {}, ownerArg = '') {
   const startedAt = Date.now()
   // 依次取：插件配置 → 环境变量。建议配一个「只读、无 scope」的专用 token，
   // 它只用于把匿名 60 次/小时的配额提到 5000，不具备任何写权限。
@@ -382,38 +573,92 @@ async function collect(config = {}) {
   ).trim()
   const hasToken = token.length > 0
   const upstream = 'awesome-dsh-plugin/awesome-dsh-plugin'
-  const tracked = Array.isArray(config.tracked) && config.tracked.length ? config.tracked : DEFAULT_TRACKED
+  // 兼容旧白名单：只有非空的 config.tracked 才走 tracked 模式；否则按 owner 读市场目录。
+  const tracked = Array.isArray(config.tracked) && config.tracked.length ? config.tracked : null
   const history = readAuditHistory(config)
+  const effectiveOwner = String(ownerArg || valueOf(config.owner) || 'Qthinoyy').trim() || 'Qthinoyy'
 
+  if (tracked) {
+    const rows = await Promise.all(
+      tracked.map(async (item) => {
+        const [npm, repo, pull, market] = await Promise.all([
+          fetchNpm(item.name),
+          fetchRepo(item.repo, token),
+          fetchPull(upstream, item.pr, token),
+          fetchMarket(item.repo, upstream),
+        ])
+        const audit = [...history.records].reverse().find((record) => record.key === item.name || record.name === item.name) || null
+        const entry = {
+          key: item.key || item.name,
+          name: item.name,
+          repo: item.repo || '',
+          pr: item.pr || null,
+          npm,
+          repoInfo: repo,
+          pull,
+          market,
+          audit: auditSummary(audit),
+        }
+        entry.stage = stageOf(entry)
+        return entry
+      }),
+    )
+
+    return {
+      ok: true,
+      version: VERSION,
+      generatedAt: new Date(startedAt).toISOString(),
+      durationMs: Date.now() - startedAt,
+      upstream,
+      degraded: !hasToken, // 没配 token 就是降级模式
+      credential: { configured: hasToken }, // 客户端据此显示提示条
+      auditHistory: { file: history.file, records: history.records.length, error: history.error || '' },
+      rows,
+      owner: effectiveOwner,
+      mode: 'tracked',
+      catalogVersion: '',
+      catalogUpdated: '',
+    }
+  }
+
+  let catalog
+  try {
+    catalog = await fetchCatalog()
+  } catch (error) {
+    const message = String((error && error.message) || error)
+    throw new Error(message.startsWith('读取市场目录失败：') ? message : `读取市场目录失败：${message}`)
+  }
+  const selected = selectOwnerPlugins(catalog.plugins, effectiveOwner)
   const rows = await Promise.all(
-    tracked.map(async (item) => {
-      const [npm, repo, pull, market] = await Promise.all([
-        fetchNpm(item.name),
-        fetchRepo(item.repo, token),
-        fetchPull(upstream, item.pr, token),
-        fetchMarket(item.repo, upstream),
-      ])
-      const audit = [...history.records].reverse().find((record) => record.key === item.name || record.name === item.name) || null
+    selected.map(async (source) => {
+      const mapped = catalogEntryToTracked(source)
+      // 审计历史可能记的是 npm 包名，也可能记的是目录条目名：两个候选都查。
+      const candidates = [
+        ...new Set([source.npm || source.name, source.name].map((value) => (value == null ? '' : String(value).trim())).filter(Boolean)),
+      ]
+      const audit = [...history.records].reverse().find((record) => candidates.some((name) => record.key === name || record.name === name)) || null
+      const npmName = source.npm && String(source.npm).trim() ? String(source.npm).trim() : ''
+      const npm = npmName
+        ? await fetchNpm(npmName)
+        : { ok: true, latest: source.version || '', engines: '', downloads: { ok: true, week: source.downloads ?? 0 } }
       const entry = {
-        key: item.key || item.name,
-        name: item.name,
-        repo: item.repo || '',
-        pr: item.pr || null,
+        key: mapped.key,
+        name: mapped.name,
+        repo: mapped.repo,
+        pr: null,
         npm,
-        repoInfo: repo,
-        pull,
-        market,
-        audit: audit
-          ? {
-              at: audit.at,
-              version: audit.version || '',
-              passed: num(audit.passed),
-              total: num(audit.total),
-              verdict: audit.verdict === true,
-              blockers: num(audit.blockers),
-              warns: num(audit.warns),
-            }
-          : null,
+        repoInfo: { ok: true, stars: source.stars ?? 0, topics: [] },
+        pull: null,
+        market: {
+          ok: true,
+          entry: true,
+          page: source.page || '',
+          pageOk: null,
+          category: source.category || '',
+          label: '已收录',
+        },
+        catalog: mapped.catalog,
+        audit: auditSummary(audit),
       }
       entry.stage = stageOf(entry)
       return entry
@@ -430,6 +675,10 @@ async function collect(config = {}) {
     credential: { configured: hasToken }, // 客户端据此显示提示条
     auditHistory: { file: history.file, records: history.records.length, error: history.error || '' },
     rows,
+    owner: effectiveOwner,
+    mode: 'catalog',
+    catalogVersion: catalog.version || catalog.name || catalog.updated || '',
+    catalogUpdated: catalog.updated ?? '',
   }
 }
 
@@ -459,26 +708,47 @@ function formatText(snapshot) {
 }
 
 export function apply(ctx, config = {}) {
-  const cfg = { ...DEFAULTS, ...(config && typeof config === 'object' ? config : {}) }
-  let cache = null
+  const provided = config && typeof config === 'object' ? config : {}
+  const cfg = { ...DEFAULTS, ...provided }
+  // 兼容旧版：DEFAULTS.tracked 仍保留（旧配置 / 兼容断言会读），但只有调用方
+  // 显式传入非空 tracked 才走旧白名单；不写 tracked 时默认按 owner 读市场目录。
+  if (!(Array.isArray(provided.tracked) && provided.tracked.length)) cfg.tracked = []
+  // 缓存按 owner 区分（key = 小写 owner）；显式 tracked 模式单独用 'tracked'。
+  const caches = new Map()
+  // 预取市场目录（约 7.7MB）：插件加载后就在后台开始拉，首个页面请求不用干等下载。
+  if (!(Array.isArray(cfg.tracked) && cfg.tracked.length)) {
+    try { fetchCatalog().catch(() => {}) } catch {}
+  }
 
-  const snapshot = async (force = false) => {
+  const snapshot = async (force = false, ownerArg = '') => {
     // 匿名 GitHub 配额只有 60 次/小时，一轮采集要 6~10 次请求：
     // 没配 token 时把缓存至少拉到 30 分钟，否则几分钟就把配额耗光。
     const hasTokenNow =
       String(valueOf(cfg.githubToken) || process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '').trim().length > 0
     const baseTtl = Math.max(10, Math.min(600, num(valueOf(cfg.cacheSeconds)) || 60)) * 1000
     const ttl = hasTokenNow ? baseTtl : Math.max(baseTtl, 30 * 60_000)
-    if (!force && cache && Date.now() - cache.at < (cache.ttl || ttl)) return cache.value
+    const requestedOwner = String(ownerArg || '').trim()
+    const effectiveOwner = String(requestedOwner || valueOf(cfg.owner) || 'Qthinoyy').trim() || 'Qthinoyy'
+    const trackedMode = Array.isArray(cfg.tracked) && cfg.tracked.length > 0
+    const cacheKey = trackedMode ? 'tracked' : effectiveOwner.toLowerCase()
+    const cached = caches.get(cacheKey)
+    if (!force && cached && Date.now() - cached.at < (cached.ttl || ttl)) return cached.value
     try {
-      const value = await collect(cfg)
-      cache = { at: Date.now(), value }
+      const value = await collect(cfg, requestedOwner)
+      caches.set(cacheKey, { at: Date.now(), value })
       return value
     } catch (error) {
       log(`采集失败：${String((error && error.message) || error)}`)
-      const failed = { ok: false, error: String((error && error.message) || error), rows: [], generatedAt: new Date().toISOString() }
+      const failed = {
+        ok: false,
+        error: String((error && error.message) || error),
+        rows: [],
+        generatedAt: new Date().toISOString(),
+        owner: effectiveOwner,
+        mode: trackedMode ? 'tracked' : 'catalog',
+      }
       // 失败也缓存 10 秒：连续点刷新不该每次都把整轮采集重跑一遍
-      cache = { at: Date.now(), value: failed, ttl: 10_000 }
+      caches.set(cacheKey, { at: Date.now(), value: failed, ttl: 10_000 })
       return failed
     }
   }
@@ -491,7 +761,8 @@ export function apply(ctx, config = {}) {
       try {
         const url = new URL(String((request && request.url) || ''), 'http://localhost')
         const force = url.searchParams.get('refresh') === '1'
-        return jsonResponse(200, await snapshot(force))
+        const owner = url.searchParams.get('owner') || ''
+        return jsonResponse(200, await snapshot(force, owner))
       } catch (error) {
         return jsonResponse(500, { ok: false, error: String((error && error.message) || error) })
       }

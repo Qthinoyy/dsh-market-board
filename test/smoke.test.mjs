@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { gzipSync } from 'node:zlib'
 
 import { DEFAULTS, stageOf } from '../index.js'
 
@@ -201,4 +202,125 @@ test('导出 Config schema：能校验 githubToken 与 cacheSeconds', () => {
   assert.ok(parsed && typeof parsed === 'object', 'Config 校验后应返回对象')
   assert.equal(unwrap(parsed.githubToken), 'abc')
   assert.equal(unwrap(parsed.cacheSeconds), 60)
+})
+
+// ---------------------------------------------------------------------------
+// owner 模式：按 owner 从市场目录 dsh-plugin-catalog 的 plugins.json 列出插件
+// ---------------------------------------------------------------------------
+
+/** 取 Host 新增导出；若 index.js 尚未实现，给出明确的失败原因（导出未就绪）。 */
+function requireExport(name) {
+  const fn = mod[name]
+  assert.equal(typeof fn, 'function', `导出未就绪：index.js 尚未导出 ${name}()`)
+  return fn
+}
+
+/** 手工拼一个 512 字节的 ustar 文件头（含正确的 checksum）。 */
+function tarHeader(name, size, type = '0') {
+  const header = Buffer.alloc(512, 0)
+  header.write(name, 0, 100, 'utf8')
+  header.write('0000644\0', 100, 8, 'ascii') // mode
+  header.write('0000000\0', 108, 8, 'ascii') // uid
+  header.write('0000000\0', 116, 8, 'ascii') // gid
+  header.write(`${size.toString(8).padStart(11, '0')}\0`, 124, 12, 'ascii') // size（八进制）
+  header.write('00000000000\0', 136, 12, 'ascii') // mtime
+  header.write('        ', 148, 8, 'ascii') // checksum 计算时按空格
+  header[156] = type.charCodeAt(0)
+  header.write('ustar\0', 257, 6, 'ascii')
+  header.write('00', 263, 2, 'ascii')
+  let sum = 0
+  for (const byte of header) sum += byte
+  header.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148, 8, 'ascii')
+  return header
+}
+
+/** 把若干 { name, content } 打成未压缩 tar（内容补齐 512 边界，末尾两个零块）。 */
+function makeTar(entries) {
+  const chunks = []
+  for (const { name, content, type = '0' } of entries) {
+    const data = Buffer.isBuffer(content) ? content : Buffer.from(content, 'utf8')
+    chunks.push(tarHeader(name, data.length, type))
+    chunks.push(data)
+    const pad = (512 - (data.length % 512)) % 512
+    if (pad) chunks.push(Buffer.alloc(pad, 0))
+  }
+  chunks.push(Buffer.alloc(1024, 0))
+  return Buffer.concat(chunks)
+}
+
+test('selectOwnerPlugins：owner 大小写不敏感、trim，空 owner / 非数组返回 []', () => {
+  const selectOwnerPlugins = requireExport('selectOwnerPlugins')
+  const plugins = [
+    { name: 'revive', owner: 'Qthinoyy' },
+    { name: 'disk-cleaner', owner: 'qthinoyy' },
+    { name: 'other-plugin', owner: 'Other' },
+  ]
+  assert.deepEqual(selectOwnerPlugins(plugins, 'Qthinoyy').map((item) => item.name), ['revive', 'disk-cleaner'])
+  assert.deepEqual(selectOwnerPlugins(plugins, ' qthinoyy ').map((item) => item.name), ['revive', 'disk-cleaner'])
+  assert.deepEqual(selectOwnerPlugins(plugins, ''), [])
+  assert.deepEqual(selectOwnerPlugins(plugins, '   '), [])
+  assert.deepEqual(selectOwnerPlugins(null, 'Qthinoyy'), [])
+  assert.deepEqual(selectOwnerPlugins({ 0: plugins[0], length: 1 }, 'Qthinoyy'), [])
+  assert.deepEqual(selectOwnerPlugins('not-an-array', 'Qthinoyy'), [])
+})
+
+test('parseCatalogTar：解析 gzip tar 里的 package/plugins.json，坏输入抛错', () => {
+  const parseCatalogTar = requireExport('parseCatalogTar')
+  const payload = '{"plugins":[{"name":"x","owner":"Qthinoyy"}]}'
+
+  const goodTar = makeTar([{ name: 'package/plugins.json', content: payload }])
+  const parsed = parseCatalogTar(gzipSync(goodTar))
+  assert.ok(parsed && Array.isArray(parsed.plugins), '应返回 plugins.json 解析出的对象')
+  assert.equal(parsed.plugins[0].name, 'x')
+  assert.equal(parsed.plugins[0].owner, 'Qthinoyy')
+
+  assert.throws(() => parseCatalogTar(gzipSync(Buffer.from('not a tar'))), Error, '非 tar 数据应抛 Error')
+  assert.throws(() => parseCatalogTar(Buffer.from('not gzip')), Error, '非 gzip 数据应抛 Error')
+  assert.throws(() => parseCatalogTar(gzipSync(Buffer.alloc(2048, 0))), Error, '空 tar（找不到条目）应抛 Error')
+  assert.throws(
+    () => parseCatalogTar(gzipSync(makeTar([{ name: 'package/other.json', content: payload }]))),
+    Error,
+    '找不到 package/plugins.json 应抛 Error',
+  )
+  assert.throws(
+    () => parseCatalogTar(gzipSync(makeTar([{ name: 'package/plugins.json', content: '{not json' }]))),
+    Error,
+    'plugins.json 是坏 JSON 应抛 Error',
+  )
+})
+
+test('catalogEntryToTracked：目录条目映射为 tracked 行，key/name/repo/pr/catalog 正确', () => {
+  const catalogEntryToTracked = requireExport('catalogEntryToTracked')
+  const entry = {
+    name: 'dsh-revive',
+    owner: 'Qthinoyy',
+    url: 'https://github.com/Qthinoyy/dsh-revive',
+    npm: '@ouyangqiusheng/dsh-revive',
+    version: '1.2.3',
+    page: 'https://awesome-dsh-plugin.com/p/Qthinoyy/dsh-revive/',
+    category: '工具',
+    description: '看板插件',
+    stars: 12,
+    downloads: 345,
+    added: '2026-12-01',
+  }
+  const tracked = catalogEntryToTracked(entry)
+  assert.equal(tracked.key, entry.name)
+  assert.equal(tracked.name, entry.npm)
+  assert.equal(tracked.repo, 'Qthinoyy/dsh-revive')
+  assert.equal(tracked.pr, null)
+  assert.ok(tracked.catalog && typeof tracked.catalog === 'object', '应保留 catalog 条目信息')
+  assert.equal(tracked.catalog.version, entry.version)
+  assert.equal(tracked.catalog.stars, entry.stars)
+  assert.equal(tracked.catalog.downloads, entry.downloads)
+})
+
+test('stageOf：无 PR 但市场目录已有条目 → 已上架（listed）；未收录仍是未提 PR', () => {
+  const listed = stageOf({ pr: null, market: { ok: true, entry: true } })
+  assert.equal(listed.id, 'listed')
+  assert.equal(listed.label, '已上架')
+
+  const notSubmitted = stageOf({ pr: null, market: { ok: true, entry: false } })
+  assert.equal(notSubmitted.id, 'not-submitted')
+  assert.equal(notSubmitted.label, '未提 PR')
 })

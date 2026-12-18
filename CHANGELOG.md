@@ -1,5 +1,15 @@
 # 变更记录
 
+## 0.3.0 — 2026-12-18
+
+从「写死的追踪名单」改成「按 owner 从市场目录自动列出插件」。
+
+- 数据源改为 npm 包 `dsh-plugin-catalog` 的 `plugins.json`：按 `owner` 过滤，默认 `Qthinoyy`，`owner=Qthinoyy` 实测 6 个插件。
+- 界面顶部新增 **owner 输入框 + 确认按钮**：初始取上次输入（localStorage），没有则 `Qthinoyy`；输入为空沿用上一次；回车可提交。
+- 新增 `owner` 配置项（默认 `Qthinoyy`），可在 DSH 设置里改。
+- 阶段新增「已上架」（市场目录里有记录、但没查到 PR 时）；PR 列在 owner 模式下显示 `—`。
+- 旧的 `tracked` 配置仍兼容：非空时走原来的白名单模式。
+
 ## 0.2.0 — 2026-12-15
 
 首次使用体验：没配 token 也能用，配了更完整。
