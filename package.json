@@ -1,8 +1,8 @@
 {
   "name": "@ouyangqiusheng/dsh-market-board",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "type": "module",
-  "description": "上架看板：只读汇总各个插件仓库的版本、engines 兼容性、审计结果、PR 检查与合并状态，任意机器打开同一面板看到同一份数据。不写入、不需要额外账号。",
+  "description": "上架看板：按 owner 从市场目录 dsh-plugin-catalog 自动列出插件，只读汇总 npm 版本、engines、7 天下载量、Stars、市场收录、审计结果与上架阶段；顶部 owner 输入框可换人。不写入、不需要额外账号。",
   "license": "MIT",
   "author": {
     "name": "ouyangqiusheng",

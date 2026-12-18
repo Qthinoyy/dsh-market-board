@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Market board",
-    "description": "Read-only status board for plugin listings: latest npm version and engines compatibility, the most recent audit result, the PR's check and Submission gate conclusions, and the current listing stage (no PR yet / CI running / green awaiting merge / merged). Data comes from the npm registry, the GitHub API and local audit history, so every machine shows the same live state; nothing is written to any repository and no extra account is needed.",
+    "description": "Read-only listing board: by default it lists the plugins under an owner straight from the marketplace catalog dsh-plugin-catalog — npm latest version and engines compatibility, weekly downloads, GitHub stars, marketplace listing status (upstream entry and site page), the latest audit result, and the listing stage (listed / CI running / green awaiting merge / merged) on one screen. The owner box at the top switches owners; it starts at Qthinoyy and remembers your last input. Data comes from the npm registry, the catalog and local audit history; nothing is written to any repository and no extra account is needed.",
     "detail": "docs/DETAIL.md"
   }
 }

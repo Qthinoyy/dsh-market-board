@@ -19,7 +19,7 @@ import { gunzipSync } from 'node:zlib'
 export const name = 'market-board'
 export const inject = ['connection', 'tools']
 
-const VERSION = '0.3.0'
+const VERSION = '0.3.1'
 const ROUTE = 'market-board'
 const ROUTES = { data: `/api/${ROUTE}.data` }
 /**

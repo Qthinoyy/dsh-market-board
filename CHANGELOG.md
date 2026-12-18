@@ -1,5 +1,14 @@
 # 变更记录
 
+## 0.3.1 — 2026-12-18
+
+文档与说明同步到 owner 模式。
+
+- `docs/DETAIL.md` 重写：数据流（owner / tracked 两种模式）、owner 过滤、catalog 双源竞速与缓存、阶段判定新增「已上架」、接口字段、配置表、限制、验证状态。
+- `README.md` 修正：**owner 模式不发 GitHub 请求**（Stars 取自 catalog，PR 列为 `—`），因此不配 token 也能完整使用；token 只对 `tracked` 兼容模式有意义；`cacheSeconds` 默认 180。
+- `locale/zh.json` / `locale/en.json` 的详情描述改写为新功能（按 owner 自动列出、owner 输入框、下载量 / Stars / 市场收录 / 已上架阶段）。
+- `package.json` 的 `description` 同步。
+
 ## 0.3.0 — 2026-12-18
 
 从「写死的追踪名单」改成「按 owner 从市场目录自动列出插件」。
